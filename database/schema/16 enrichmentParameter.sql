@@ -29,6 +29,17 @@ CREATE INDEX IF NOT EXISTS ix_enrichment_parameter_raw_attribute_id
 ON meta.enrichment_parameter (raw_attribute_id)
 WHERE type = 'raw';
 
-CREATE INDEX IF NOT EXISTS ix_enrichment_parameter_enrichment_id
-ON meta.enrichment_parameter (enrichment_id, parent_enrichment_id)
-WHERE type = 'enrichment';
+CREATE INDEX IF NOT EXISTS ix_enrichment_parameter_source_id
+ON meta.enrichment_parameter (source_id);
+
+-- Cover typed parameter lookups and dependency discovery with one index.
+-- Include type so existing typed lookups can still use index-only scans.
+CREATE INDEX IF NOT EXISTS ix_enrichment_parameter_enrichment_lookup
+ON meta.enrichment_parameter (enrichment_id, parent_enrichment_id) INCLUDE (type);
+
+-- Build the replacement before removing either historical definition.
+DROP INDEX IF EXISTS meta.ix_enrichment_parameter_enrichment_id;
+DROP INDEX IF EXISTS meta.ix_enrichment_parameter_dependency_enrichment_id;
+
+CREATE INDEX IF NOT EXISTS ix_enrichment_parameter_source_relation_ids
+ON meta.enrichment_parameter USING gin (source_relation_ids);

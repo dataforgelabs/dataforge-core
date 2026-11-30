@@ -13,14 +13,16 @@ BEGIN
   -- Include rules used by relations
   --Return rule chain if enrichment contains downstream self-reference
 
-    IF in_level = 1 AND EXISTS(SELECT 1 FROM information_schema.columns where table_name = '_params' AND column_name = 'type')
-        THEN
+    IF in_level = 1 AND to_regclass('pg_temp._params') IS NOT NULL THEN
+        -- Parser scratch rows are only authoritative for their owning rule.
+        IF EXISTS(SELECT 1 FROM pg_temp._params WHERE parent_enrichment_id = in_enrichment_id) THEN
         
         RETURN QUERY (
             WITH ep AS (
                 SELECT p.type, p.enrichment_id, p.source_relation_ids
-                FROM _params p 
-                WHERE (p.type = 'enrichment' OR p.source_relation_ids IS NOT NULL)
+                FROM pg_temp._params p
+                WHERE p.parent_enrichment_id = in_enrichment_id
+                AND (p.type = 'enrichment' OR p.source_relation_ids IS NOT NULL)
             )
             SELECT ep.enrichment_id, ARRAY['EN' || ep.enrichment_id]
             FROM ep 
@@ -31,9 +33,10 @@ BEGIN
             JOIN meta.source_relation sr ON sr.source_relation_id = rp.source_relation_id AND sr.active_flag
             WHERE rp.type = 'enrichment' 
             AND EXISTS(SELECT 1 FROM ep WHERE rp.source_relation_id = ANY(ep.source_relation_ids))
-        ); 
-    
-    ELSE
+        );
+        RETURN;
+        END IF;
+    END IF;
 
         RETURN QUERY (
             WITH ep AS (
@@ -51,8 +54,6 @@ BEGIN
             WHERE rp.type = 'enrichment' 
             AND EXISTS(SELECT 1 FROM ep WHERE rp.source_relation_id = ANY(ep.source_relation_ids))
         ); 
-    END IF;
-
 END;
 $BODY$;
 

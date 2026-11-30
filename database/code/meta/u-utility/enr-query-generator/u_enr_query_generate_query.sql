@@ -102,7 +102,7 @@ FOR v_cte IN 0 .. v_cte_max LOOP
    -- enrichments consume the effective (calculated or overridden) value.
    v_sql := v_sql || COALESCE((SELECT string_agg(
        format(E'\nLEFT JOIN %s.MDM._%s_current MDV_%s ON MDV_%s.s_key = %s.s_key AND MDV_%s.attribute_name = %L AND MDV_%s.event_type = ''ATTRIBUTE_SET''',
-           meta.u_sys_config('datalake-db-name'), in_source_id, enr.enrichment_id,
+           meta.u_datalake_database(), in_source_id, enr.enrichment_id,
            enr.enrichment_id, v_table_alias, enr.enrichment_id, enr.attribute_name, enr.enrichment_id),
        '' ORDER BY enr.enrichment_id)
    FROM elements e
@@ -132,7 +132,7 @@ FOR v_cte IN 0 .. v_cte_max LOOP
    ) THEN
        v_sql := v_sql || format(
            E'\nLEFT JOIN %s.MDM._%s_current MDR_%s ON MDR_%s.s_key = %s.s_key AND MDR_%s.attribute_name = ''__delete__'' AND MDR_%s.event_type = ''ROW_DELETE''',
-           meta.u_sys_config('datalake-db-name'), in_source_id, in_source_id,
+           meta.u_datalake_database(), in_source_id, in_source_id,
            in_source_id, v_table_alias, in_source_id, in_source_id
        );
    END IF;

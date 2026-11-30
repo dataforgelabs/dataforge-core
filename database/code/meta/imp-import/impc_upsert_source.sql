@@ -17,6 +17,9 @@ v_hub_view_name :=  COALESCE(in_o.body->>'target_table',in_o.name);
 v_body := in_o.body || jsonb_build_object('ingestion_parameters',jsonb_build_object('source_query', in_o.body->>'source_query',
 		'source_table', in_o.body->>'source_table'));
 
+v_body := jsonb_set(v_body, '{cdc_refresh_parameters}',
+    meta.u_source_zero_record_parameters(v_body->'cdc_refresh_parameters', false));
+
 IF in_o.id IS NULL THEN
 	INSERT INTO meta.source(source_name ,source_description ,active_flag , ingestion_parameters, create_datetime, created_userid, parsing_parameters ,cdc_refresh_parameters ,alert_parameters ,file_type ,refresh_type ,
 	connection_type ,initiation_type ,cost_parameters ,parser ,	hub_view_name , project_id)

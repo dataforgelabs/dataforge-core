@@ -7,6 +7,8 @@ v_element_id int;
 v_parent_element_ids int[] := ARRAY[]::int[];
 v_agg meta.enrichment_aggregation;
 v_parameter meta.enrichment_parameter;
+v_parameter_expression text;
+v_unique_raw_name text;
 v_expression text;
 v_ret_element_id int;
 v_sub_source_id int;
@@ -34,6 +36,20 @@ END IF;
 RAISE DEBUG 'Adding enrichment %', to_json(in_enr);
 v_error = meta.u_validate_expression_parameters(in_enr);
 PERFORM meta.u_assert(v_error = '', 'Invalid rule: ' || v_error);
+IF in_enr.validation_type_code IN ('R','L') AND in_enr.validation_config IS NULL THEN
+    RAISE EXCEPTION 'Generated validation requires configuration and parameter mappings';
+END IF;
+IF in_enr.validation_config IS NOT NULL THEN
+    PERFORM meta.u_assert(in_enr.rule_type_code = 'V'
+        AND in_enr.validation_type_code = meta.u_validation_config_type(in_enr.validation_config)
+        AND in_enr.keep_current_flag AND in_enr.window_function_flag AND NOT in_enr.unique_flag,
+        'Invalid generated validation settings');
+    PERFORM meta.u_assert(meta.u_validation_expression_matches(in_enr.source_id,in_enr.validation_config,
+        (SELECT json_agg(to_jsonb(ep)||jsonb_build_object('id',ep.enrichment_parameter_id))
+         FROM meta.enrichment_parameter ep WHERE ep.parent_enrichment_id=in_enr.enrichment_id),in_enr.validation_type_code,
+         meta.u_construct_enrichment_expression(in_enr.enrichment_id)),
+        'Validation expression does not match its mappings; re-save the rule');
+END IF;
 v_expression := in_enr.expression_parsed;
 PERFORM meta.u_assert( v_expression IS NOT NULL, 'expression_parsed is NULL for enrichment=' || to_json(in_enr));
 
@@ -97,9 +113,55 @@ FOR v_parameter IN
         IF  v_parameter.source_id = in_enr.source_id AND v_parameter.self_relation_container IS NULL  THEN
                     v_parent_element_ids := v_parent_element_ids || meta.u_enr_query_add_this_source_element(v_parameter);
 
-            -- update expression
-            v_expression := replace(v_expression,'P<' || v_parameter.enrichment_parameter_id || '>', 
-            v_table_alias || '.' || meta.u_enr_query_get_enrichment_parameter_name(v_parameter) );
+            v_parameter_expression := v_table_alias || '.' || meta.u_enr_query_get_enrichment_parameter_name(v_parameter);
+
+            -- DBR 18 can move a pass-through alias into the COUNT window while
+            -- leaving its shuffle/sort partitioned by the now-unavailable alias.
+            -- For canonical coupled uniqueness only, use the identical raw value.
+            -- Keep the parent dependency above and the saved rule mappings intact.
+            IF meta.u_lakehouse_platform() = 'databricks'
+               AND in_enr.rule_type_code = 'V' AND in_enr.validation_type_code = 'U'
+               AND in_enr.expression_parsed IN ('COUNT(1) OVER (PARTITION BY P<1>) = 1',
+                   meta.u_unique_validation_expression('P<1>')) THEN
+                IF v_parameter.enrichment_parameter_id = 1 AND v_parameter.type = 'enrichment'
+                   AND in_enr.parent_enrichment_id = v_parameter.enrichment_id
+                   AND COALESCE(cardinality(v_parameter.source_relation_ids), 0) = 0
+                   AND (SELECT count(*) FROM meta.enrichment_parameter
+                        WHERE parent_enrichment_id = in_enr.enrichment_id) = 1 THEN
+                    SELECT ra.column_alias INTO v_unique_raw_name
+                    FROM meta.enrichment parent
+                    JOIN meta.enrichment_parameter rp ON rp.parent_enrichment_id = parent.enrichment_id
+                    JOIN meta.raw_attribute ra ON ra.raw_attribute_id = rp.raw_attribute_id
+                        AND ra.source_id = parent.source_id
+                    JOIN elements pe ON pe.type = 'enrichment' AND pe.attribute_id = parent.enrichment_id
+                        AND pe.container_source_id = in_enr.source_id
+                    WHERE parent.enrichment_id = v_parameter.enrichment_id
+                        AND parent.source_id = in_enr.source_id AND parent.active_flag AND parent.unique_flag
+                        AND parent.rule_type_code = 'E' AND NOT parent.window_function_flag
+                        AND parent.validation_config IS NULL
+                        AND NULLIF(parent.cast_datatype, '') IS NULL
+                        AND parent.datatype = ra.data_type
+                        AND parent.datatype_schema IS NOT DISTINCT FROM ra.datatype_schema
+                        AND rp.type = 'raw' AND rp.source_id = in_enr.source_id
+                        AND rp.self_relation_container IS NULL AND rp.aggregation_id IS NULL
+                        AND COALESCE(cardinality(rp.source_relation_ids), 0) = 0
+                        AND btrim(parent.expression_parsed) = 'P<' || rp.enrichment_parameter_id || '>'
+                        AND (SELECT count(*) FROM meta.enrichment_parameter
+                             WHERE parent_enrichment_id = parent.enrichment_id) = 1
+                        AND NOT EXISTS(SELECT 1 FROM meta.enrichment_aggregation
+                                       WHERE enrichment_id = parent.enrichment_id)
+                        -- The actual compiled parent must also be a raw reference;
+                        -- this excludes persisted values, overrides and implicit casts.
+                        AND pe.expression = v_table_alias || '.' || ra.column_alias
+                        AND pe.data_type IS NULL;
+                    IF v_unique_raw_name IS NOT NULL THEN
+                        v_parameter_expression := v_table_alias || '.' || v_unique_raw_name;
+                    END IF;
+                END IF;
+            END IF;
+
+            v_expression := replace(v_expression,'P<' || v_parameter.enrichment_parameter_id || '>',
+                v_parameter_expression);
         ELSEIF (v_parameter.source_id <> in_enr.source_id OR v_parameter.self_relation_container IS NOT NULL) THEN
             -- Attribute from another source: add parent TRANSIT element
             v_parent_element_ids := v_parent_element_ids || meta.u_enr_query_add_transit(v_parameter, in_enr.source_id); 

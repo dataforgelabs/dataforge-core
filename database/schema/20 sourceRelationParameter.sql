@@ -19,3 +19,6 @@ CREATE TABLE IF NOT EXISTS meta.source_relation_parameter (
 CREATE INDEX IF NOT EXISTS ix_source_relation_parameter_raw_attribute_id
 ON meta.source_relation_parameter (raw_attribute_id)
 WHERE type = 'raw';
+
+CREATE INDEX IF NOT EXISTS ix_source_relation_parameter_source_id
+ON meta.source_relation_parameter (source_id, source_relation_id);

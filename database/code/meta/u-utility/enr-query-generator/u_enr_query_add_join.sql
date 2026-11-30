@@ -118,6 +118,9 @@ FOR v_attribute_name, v_uv_enrichment_id, v_uv_attribute_name, v_self_join_flag 
          || v_uv_attribute_name;
     END LOOP;    
 
+v_join_expression := v_join_expression || meta.u_range_join_guard(v_source_relation_id,in_source_id,v_join_alias)
+    || meta.u_lookup_join_guard(v_source_relation_id,in_source_id,v_join_alias);
+
 -- Inserting the join record
 
     WITH cte AS (

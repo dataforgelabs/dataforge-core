@@ -27,8 +27,6 @@ CREATE TABLE IF NOT EXISTS meta.source
     hub_view_name text,
     hub_table_size bigint,
     process_configuration_id int,
-    custom_ingest_cluster_configuration_id int,
-    custom_parse_cluster_configuration_id int,
     cleanup_configuration_id int,
     project_id int NOT NULL DEFAULT 1,
     processing_type text,
@@ -44,3 +42,6 @@ CREATE TABLE IF NOT EXISTS meta.source
     CONSTRAINT fk_source_parent_source FOREIGN KEY (parent_source_id) REFERENCES meta.source (source_id),
     CONSTRAINT ux_source_parent_source_id UNIQUE (parent_source_id)
 );
+
+CREATE INDEX IF NOT EXISTS ix_source_loopback_output_id
+ON meta.source (loopback_output_id) WHERE loopback_output_id IS NOT NULL;

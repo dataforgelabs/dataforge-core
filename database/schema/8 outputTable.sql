@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS meta.output
     connection_id int,
     alert_parameters jsonb,
     post_output_type text,
-    custom_post_output_cluster_configuration_id int,
     group_id int,
     output_template_id int,
     project_id int NOT NULL DEFAULT 1,

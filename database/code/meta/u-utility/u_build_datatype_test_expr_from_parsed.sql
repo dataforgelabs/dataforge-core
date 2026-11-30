@@ -51,7 +51,7 @@ BEGIN
         v_ret_expression := replace(v_ret_expression, format('P<%s>', v_ep.enrichment_parameter_id), 
             CASE WHEN v_aggregates_exist_flag AND v_ep.aggregation_id IS NULL 
             THEN  -- wrap non-aggregated parameter into aggregate for data type testing purposes only
-                CASE meta.u_sys_config('lakehouse-platform') 
+                CASE meta.u_lakehouse_platform()
                     WHEN 'databricks' THEN  'first_value(' || v_attribute_name || ')' 
                     WHEN 'snowflake' THEN  'ARRAY_AGG(' || v_attribute_name || ')[0]' 
                 END

@@ -49,12 +49,17 @@ IF v_err IS NOT NULL THEN
 END IF;
 
 -- check enrichment errors
-SELECT json_agg(jsonb_build_object('rule_name', e.attribute_name, 'source_name', s.source_name, 'error', COALESCE(t.result->'expression_error', t.result) ))
+SELECT json_agg(jsonb_build_object('rule_name', e.attribute_name, 'source_name', s.source_name, 'error', CASE WHEN e.rule_type_code = 'V'
+    AND t.result->>'data_type' IS NOT NULL
+    AND lower(t.result->>'data_type') <> 'boolean'
+    THEN to_jsonb('Validation rule expression is not boolean'::text)
+    ELSE COALESCE(t.result->'expression_error', t.result)::jsonb END ))
 INTO v_err
 FROM meta.enrichment_test t
 LEFT JOIN meta.enrichment e ON e.enrichment_id = t.enrichment_id
 LEFT JOIN meta.source s ON e.source_id = s.source_id 
-WHERE t.project_id = v_imp.project_id AND t.enrichment_id IS NOT NULL AND t.result IS NOT NULL AND t.result->>'data_type' IS NULL;
+WHERE t.project_id = v_imp.project_id AND t.enrichment_id IS NOT NULL AND t.result IS NOT NULL AND (t.result->>'data_type' IS NULL
+    OR (e.rule_type_code = 'V' AND lower(t.result->>'data_type') IS DISTINCT FROM 'boolean'));
 
 IF v_err IS NOT NULL THEN
     PERFORM meta.svc_import_complete(in_import_id, 'F', format('Invalid rule expressions: %s', v_err));

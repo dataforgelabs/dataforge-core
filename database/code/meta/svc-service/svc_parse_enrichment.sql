@@ -47,11 +47,31 @@ DECLARE
     v_processing_type           text;
     v_loop_check                text;
     v_upstream_keep_current_flag boolean;
-    v_platform text = meta.u_sys_config('lakehouse-platform');
+    v_platform text = meta.u_lakehouse_platform();
 
 BEGIN
 
-SELECT * FROM json_populate_record(null::meta.enrichment, in_parameters -> 'enrichment' )  INTO in_enr;
+-- Assign the composite directly: cached SELECT * expansion retains dropped fields.
+in_enr := json_populate_record(null::meta.enrichment, in_parameters -> 'enrichment');
+
+IF in_enr.validation_type_code IN ('R','L') AND in_enr.validation_config IS NULL THEN
+    RETURN json_build_object('error','Generated validation requires configuration and parameter mappings');
+END IF;
+IF in_enr.validation_config IS NOT NULL THEN
+    BEGIN
+        in_enr.expression := meta.u_validation_expression(in_enr.source_id, in_enr.validation_config,
+            COALESCE(CASE WHEN json_typeof(in_parameters->'params')='array' AND json_array_length(in_parameters->'params') > 0 THEN in_parameters->'params' END,
+                (SELECT json_agg(to_jsonb(ep)||jsonb_build_object('id',ep.enrichment_parameter_id))
+                 FROM meta.enrichment_parameter ep WHERE ep.parent_enrichment_id=in_enr.enrichment_id)),
+            in_enr.validation_type_code);
+        in_enr.rule_type_code := 'V';
+        in_enr.validation_type_code := meta.u_validation_config_type(in_enr.validation_config);
+        in_enr.validation_action_code := 'I'; in_enr.keep_current_flag := true;
+        in_enr.unique_flag := false;
+    EXCEPTION WHEN OTHERS THEN
+        RETURN json_build_object('error',SQLERRM);
+    END;
+END IF;
 
 IF in_enr.expression IS NULL THEN
     RETURN  json_build_object('error', 'Expression is NULL', 'expression', NULL);
@@ -501,7 +521,9 @@ v_upstream_keep_current_flag := EXISTS(SELECT 1 FROM _params p
                                 JOIN meta.enrichment e ON e.enrichment_id = p.enrichment_id
                                 WHERE p.source_name = 'This' AND p.type = 'enrichment' AND e.keep_current_flag);
 
-RETURN json_strip_nulls(json_build_object('expression', v_ret_expression, 'enrichment', v_ret_enr, 'params', v_ret_params, 'aggs', v_ret_aggs, 'upstream_keep_current_flag', v_upstream_keep_current_flag));
+RETURN json_strip_nulls(json_build_object('expression', v_ret_expression, 'enrichment', v_ret_enr, 'params', v_ret_params, 'aggs', v_ret_aggs, 'upstream_keep_current_flag', v_upstream_keep_current_flag,
+    'performance_diagnostics', meta.u_relations_performance_diagnostics(
+        ARRAY(SELECT DISTINCT unnest(relation_ids) FROM _aggs_parsed))));
 
 END;
 
